@@ -2,11 +2,11 @@
 
 FormFlow evaluates whether form fields are visible, required, disabled or readonly. Rules are data you can store as JSON. Your application still owns rendering, submitted values and validation with tools such as React Hook Form, TanStack Form or Zod.
 
-This guide describes the v3 work in this checkout. See the [migration guide](MIGRATION.md) when coming from v2. The package supports ESM and CommonJS on Node 22.12 or later and works with Vite. Builder ID generation uses Web Crypto.
+This guide describes `@form-flow/core@3.0.0-beta.0`. See the [migration guide](MIGRATION.md) when upgrading from `2.0.4`. The package supports ESM and CommonJS on Node 22.12 or later and works with Vite. Builder ID generation uses Web Crypto.
 
 ## Quick start
 
-Use the installed v3 package in a TypeScript or Vite project. Define a conditional field and two source-only fields. A user can see the approval note if their account tier matches the required tier.
+Use the installed beta in a TypeScript or Vite project. Define a conditional field and two source-only fields. A user can see the approval note if their account tier matches the required tier.
 
 <!-- quick-start -->
 ```ts

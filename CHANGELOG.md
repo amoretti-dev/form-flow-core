@@ -1,15 +1,31 @@
 # Changelog
 
-## Unreleased v3 beta changes
+## 3.0.0-beta.0
 
-- Added document validation with structured diagnostics, strict reference comparisons and nested dependency tracking.
-- Scoped the public package to the root entry point, with strict TypeScript declarations and ESM/CommonJS entry points.
-- Removed the UUID dependency and replaced the global JSON Logic operation registration.
-- See the [migration guide](MIGRATION.md) for user-facing changes from 2.0.4.
+- Added `validateFormFlowDefinition` and structured diagnostics. Evaluation rejects invalid schemas with `FormFlowSchemaError`.
+- Defined missing-value and emptiness behavior, strict comparisons with `{ var: "field.path" }`, and ISO date operands. Incremental evaluation tracks nested paths and both operands.
+- Replaced the raw JSON Logic builder and mapper with form rule trees and builder helpers. Field and form types now use the built-in control types.
+- Restricted imports to the package root and added ESM and CommonJS entry points with strict TypeScript declarations. The minimum Node version is 22.12.0. JSON Logic is an internal runtime dependency, and the UUID dependency and global operation registration were removed.
+- Switched the package license from ISC to MIT and included the license in the tarball.
+- See the [migration guide](MIGRATION.md) for upgrade steps from `2.0.4`.
 
 ## 2.0.4
 
-The latest v2 package and the baseline for the [v3 migration](MIGRATION.md).
+Added `FormFlowOperatorRegistry.patch()` to update operator metadata and `excludeFieldTypes()` to exclude field types from multiple operators. This is the baseline for the [v3 migration](MIGRATION.md).
+
+```ts
+import { FormFlowOperatorRegistry } from "@form-flow/core";
+
+FormFlowOperatorRegistry.patch({
+  eq: { hideFromPicker: true },
+  neq: { hideFromPicker: true }
+});
+
+FormFlowOperatorRegistry.excludeFieldTypes(
+  ["switch"],
+  ["isTrue", "isFalse", "truthy"]
+);
+```
 
 ## Breaking Changes v2.0.0 20/03/2026
 
@@ -95,26 +111,3 @@ operators.truthy = {
 
 - Patch release for the `2.0.2` operator filtering improvements
 - No additional public API changes compared to `v2.0.2`
-
-### Undesignated v2 patch notes from the previous README
-
-Based on the most recent commits after `v2.0.3`, the next `2.x` patch will also include:
-
-- `FormFlowOperatorRegistry.patch()` to partially override existing operators without redefining the full object
-- `FormFlowOperatorRegistry.excludeFieldTypes()` to exclude one or more field types from multiple operators in a single call
-
-```ts
-import { FormFlowOperatorRegistry } from "@form-flow/core";
-
-FormFlowOperatorRegistry.patch({
-  eq: { hideFromPicker: true },
-  neq: { hideFromPicker: true }
-});
-
-FormFlowOperatorRegistry.excludeFieldTypes(
-  ["switch"],
-  ["isTrue", "isFalse", "truthy"]
-);
-```
-
----
