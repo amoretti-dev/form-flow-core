@@ -1,114 +1,132 @@
-import { RulesLogic } from "json-logic-js";
-import { FieldRuleGroupDefinition } from "../models/group";
-import { FieldRuleDefinition } from "../models/rule";
+import jsonLogic, { type RulesLogic } from "json-logic-js";
+import type { FieldControlType } from "../models/field-definition";
+import type { FieldRuleGroupDefinition } from "../models/group";
+import type { FieldRuleDefinition } from "../models/rule";
 import { RuleHelper } from "./rule-helper";
-import { EngineRuleFactory } from "../rule/engine-rule-factory";
+import {
+  isDynamicValueRef,
+  isEmpty,
+  isFiniteNumber,
+  isoDateTime,
+  isScalar,
+  readFieldValue,
+} from "./rule-values";
+
+type EngineExpression = boolean |
+  { and: EngineExpression[] } |
+  { or: EngineExpression[] } |
+  { "!": EngineExpression };
+
+const ordering = {
+  lt: "<",
+  lte: "<=",
+  gt: ">",
+  gte: ">=",
+  dateBefore: "<",
+  dateAfter: ">",
+} as const;
+
+const isList = (value: unknown): value is (string | number | boolean)[] =>
+  Array.isArray(value) && value.every(isScalar);
+
+function matchesType(value: unknown, type?: FieldControlType): boolean {
+  switch (type) {
+    case "date": return isoDateTime(value) !== undefined;
+    case "text": return typeof value === "string";
+    case "number":
+    case "slider": return isFiniteNumber(value);
+    case "checkbox":
+    case "switch": return typeof value === "boolean";
+    case "multipleSelect": return isList(value);
+    default: return isScalar(value) || (!type && isList(value));
+  }
+}
+
+function sameValue(left: unknown, right: unknown) {
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return left.length === right.length && Array.from(left).every((item, index) => item === right[index]);
+  }
+  return left === right;
+}
+
+function conditionMatches(
+  rule: FieldRuleDefinition,
+  values: Record<string, unknown>,
+  types: ReadonlyMap<string, FieldControlType>,
+): boolean {
+  const source = readFieldValue(values, rule.conditionFieldId);
+  const { operator } = rule;
+  if (operator === "isEmpty" || operator === "isNotEmpty") {
+    return isEmpty(source) === ((operator === "isEmpty") !== !!rule.not);
+  }
+  const fieldType = types.get(rule.conditionFieldId);
+  if (!matchesType(source, fieldType)) return false;
+
+  const reference = isDynamicValueRef(rule.value) ? rule.value.var : operator === "var" ? rule.value : undefined;
+  const value: unknown = reference === undefined ? rule.value : readFieldValue(values, reference);
+  if (reference !== undefined && value == null) return false;
+
+  let match: boolean;
+  switch (operator) {
+    case "eq":
+    case "var":
+    case "neq":
+      if (!(isScalar(value) || isList(value))) return false;
+      if (fieldType === "date" && isoDateTime(value) === undefined) return false;
+      match = sameValue(source, value) === (operator !== "neq");
+      break;
+    case "lt":
+    case "lte":
+    case "gt":
+    case "gte":
+    case "dateBefore":
+    case "dateAfter": {
+      const compareDate = fieldType === "date" || operator === "dateBefore" ||
+        operator === "dateAfter" || (!fieldType && typeof source === "string");
+      const left = compareDate ? isoDateTime(source) : source;
+      const right = compareDate ? isoDateTime(value) : value;
+      if (!isFiniteNumber(left) || !isFiniteNumber(right)) return false;
+      match = jsonLogic.apply({ [ordering[operator]]: [left, right] } as RulesLogic) === true;
+      break;
+    }
+    case "in":
+      if (!isList(value) || (fieldType === "date" && value.some((date) => isoDateTime(date) === undefined))) return false;
+      match = Array.isArray(source) ? source.some((item) => value.includes(item)) : isScalar(source) && value.includes(source);
+      break;
+    case "contains":
+      if (Array.isArray(source) && isScalar(value)) match = source.includes(value);
+      else if (typeof source === "string" && typeof value === "string") match = source.includes(value);
+      else return false;
+      break;
+    case "startsWith":
+    case "endsWith":
+      if (typeof source !== "string" || typeof value !== "string") return false;
+      match = operator === "startsWith" ? source.startsWith(value) : source.endsWith(value);
+      break;
+    case "lengthEquals":
+      if (typeof source !== "string" || !isFiniteNumber(value)) return false;
+      match = source.length === value;
+      break;
+    case "isTrue":
+    case "isFalse":
+    case "truthy":
+      if (typeof source !== "boolean") return false;
+      match = source === (operator !== "isFalse");
+      break;
+  }
+  return match !== !!rule.not;
+}
 
 export class RuleMapper {
-  // Mappare il gruppo principale con tutte le regole e i gruppi annidati
-  static mapGroupToEngine(group: FieldRuleGroupDefinition): RulesLogic {
-    const groupedRules = this.extractRulesFromGroup(group);
-
-    // Se il gruppo contiene solo una regola, preserviamo comunque l'eventuale negazione del gruppo.
-    if (groupedRules.length === 1) {
-      return group.not
-        ? EngineRuleFactory.group.not(groupedRules[0])
-        : groupedRules[0];
-    }
-
-    // Se ci sono più regole, combiniamo con l'operatore AND/OR
-    const engineGroup = EngineRuleFactory.group[group.operator];
-    const engineRule = engineGroup(...groupedRules);
-
-    if (group.not) {
-      return EngineRuleFactory.group.not(engineRule);
-    }
-
-    return engineRule;
-  };
-
-  static mapGroupToCustom(
+  static mapGroupToEngine(
     group: FieldRuleGroupDefinition,
-    callback: (group: FieldRuleGroupDefinition, mappedRules: RulesLogic[]) => RulesLogic
-  ): RulesLogic {
-    const groupedRules = this.extractRulesFromGroup(group);
-
-    // Se il gruppo contiene solo una regola, preserviamo comunque l'eventuale negazione del gruppo.
-    if (groupedRules.length === 1) {
-      const singleRule = group.not
-        ? EngineRuleFactory.group.not(groupedRules[0])
-        : groupedRules[0];
-
-      return callback(group, [singleRule]);
-    }
-
-    // Se ci sono più regole, combiniamo con l'operatore AND/OR
-    const engineGroup = EngineRuleFactory.group[group.operator];
-    const engineRule = engineGroup(...groupedRules);
-
-    if (group.not) {
-      return callback(group, [EngineRuleFactory.group.not(engineRule)]);
-    }
-
-    return callback(group, [engineRule]);
-  }
-
-  // Funzione privata per raccogliere le regole da un gruppo (incluso il supporto per gruppi annidati)
-  private static extractRulesFromGroup(group: FieldRuleGroupDefinition): RulesLogic[] {
-    return group.rules.reduce((acc: RulesLogic[], rule) => {
-      // Se la regola è un gruppo annidato, applica ricorsivamente
-      if (RuleHelper.isGroup(rule)) {
-        acc.push(this.mapGroupToEngine(rule as FieldRuleGroupDefinition)); // Gruppo annidato
-      }
-      // Se è una regola normale e appartiene al gruppo, aggiungila
-      else {
-        acc.push(this.mapRuleToEngine(rule)); // Regola normale
-      }
-      return acc;
-    }, []);
-  }
-
-  // Mappatura di una singola regola
-  static mapRuleToEngine(rule: FieldRuleDefinition): RulesLogic {
-    const engineRule = EngineRuleFactory.value[rule.operator];
-
-    let logic: RulesLogic;
-    if (rule.operator == "var") {
-      const left = engineRule(rule.conditionFieldId, undefined);
-      const right = engineRule(rule.value!, undefined);
-      logic = { "==": [left, right] }
-    } else {
-      logic = engineRule(rule.conditionFieldId, rule.value);
-    }
-
-    if (rule.not) {
-      return EngineRuleFactory.group.not(logic);
-    }
-
-    return logic;
-  }
-
-  // Mappatura di una singola regola con una funzione di callback
-  static mapRuleToCustom(
-    rule: FieldRuleDefinition,
-    callback: (rule: FieldRuleDefinition, logic: RulesLogic) => RulesLogic
-  ): RulesLogic {
-    const engineRule = EngineRuleFactory.value[rule.operator];
-
-    let logic: RulesLogic;
-    if (rule.operator == "var") {
-      const left = engineRule(rule.conditionFieldId, undefined);
-      const right = engineRule(rule.value!, undefined);
-      logic = { "==": [left, right] }
-    } else {
-      logic = engineRule(rule.conditionFieldId, rule.value);
-    }
-
-    if (rule.not) {
-      logic = EngineRuleFactory.group.not(logic);
-    }
-
-    // Applica la callback per il formato personalizzato
-    return callback(rule, logic);
+    values: Record<string, unknown>,
+    types: ReadonlyMap<string, FieldControlType>,
+  ): EngineExpression {
+    const args = group.rules.map((rule) =>
+      RuleHelper.isGroup(rule) ? this.mapGroupToEngine(rule, values, types) : conditionMatches(rule, values, types),
+    );
+    const expression = group.operator === "and" ? { and: args } : { or: args };
+    return group.not ? { "!": expression } : expression;
   }
 }

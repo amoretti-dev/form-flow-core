@@ -1,19 +1,4 @@
-import { EngineRuleFactory } from "../rule/engine-rule-factory";
-import { FieldControlType } from "./field-definition";
-/**
- * Base operators defined inside EngineRuleFactory.
- */
-type RuleOperatorBase = keyof typeof EngineRuleFactory.value;
-
-/**
- * Special operator that represents a field reference.
- */
-type RuleOperatorSpecial = "var";
-
-/**
- * Union of all operator keys supported by the system.
- */
-export type RuleOperatorKey = RuleOperatorBase | RuleOperatorSpecial;
+import type { FieldControlType } from "./field-definition";
 
 /**
  * Defines the kind of value an operator expects:
@@ -64,7 +49,7 @@ export type RuleOperatorsMap = Partial<
  * Default operator map shipped with `@form-flow/core`.
  * Consumers may override or extend this map at runtime.
  */
-export const FORM_FLOW_OPERATORS_MAP: RuleOperatorsMap = {
+export const FORM_FLOW_OPERATORS_MAP = {
   eq: { label: "Equals", allowedTypes: "all", valueType: "single" },
   neq: { label: "Not equal to", allowedTypes: "all", valueType: "single" },
   gt: {
@@ -106,7 +91,7 @@ export const FORM_FLOW_OPERATORS_MAP: RuleOperatorsMap = {
     allowedTypes: ["checkbox", "switch"],
     valueType: "none",
   },
-  contains: { label: "Contains", allowedTypes: ["text"], valueType: "single" },
+  contains: { label: "Contains", allowedTypes: ["text", "multipleSelect"], valueType: "single" },
   startsWith: {
     label: "Starts with",
     allowedTypes: ["text"],
@@ -133,4 +118,6 @@ export const FORM_FLOW_OPERATORS_MAP: RuleOperatorsMap = {
     allowedTypes: ["checkbox", "switch"],
     valueType: "none",
   },
-};
+} satisfies Record<string, RuleOperatorMeta>;
+
+export type RuleOperatorKey = keyof typeof FORM_FLOW_OPERATORS_MAP;

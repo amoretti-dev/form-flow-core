@@ -1,107 +1,73 @@
-import {
-  FieldControlState,
-  FieldDefinition,
-  FormControlState,
-} from "../models/field-definition";
-import { DependencyGraph } from "../dependency-graph";
-import jsonLogic, { RulesLogic } from "json-logic-js";
+import jsonLogic from "json-logic-js";
+import type { DependencyGraph } from "../dependency-graph";
+import type { FieldControlState, FieldControlType, FieldDefinition, FormControlState } from "../models/field-definition";
+import type { FormFlowDefinition } from "../models/form-definition";
 import { RuleMapper } from "../utility/rule-mapper";
+import { FormFlowSchemaError, inspectDefinition, type FormFlowValidationLimits } from "../utility/schema-validator";
+
+function evaluateField(
+  field: FieldDefinition,
+  values: Record<string, unknown>,
+  types: ReadonlyMap<string, FieldControlType>,
+): FieldControlState {
+  const evaluate = (rule: FieldDefinition["visibleIf"], fallback: boolean) =>
+    rule === undefined ? fallback : jsonLogic.apply(RuleMapper.mapGroupToEngine(rule, values, types)) === true;
+
+  return {
+    visible: evaluate(field.visibleIf, true),
+    required: evaluate(field.requiredIf, false),
+    disabled: evaluate(field.disabledIf, false),
+    readonly: evaluate(field.readonlyIf, false),
+  };
+}
+
+function checkedTypes(definition: FormFlowDefinition, limits?: FormFlowValidationLimits, strict = true) {
+  const { diagnostics, types } = inspectDefinition(definition, limits, strict);
+  if (diagnostics.length) throw new FormFlowSchemaError(diagnostics);
+  return types;
+}
 
 export class RuleEvaluator {
-  static evaluate(
-    rule: RulesLogic | undefined,
-    data: Record<string, any>,
-  ): boolean {
-    if (!rule) return true; // Se la regola è indefinita, ritorna true (o false, a seconda della logica desiderata)
-    try {
-      // Valida la regola con jsonLogic, se non è valida, restituirà undefined
-      const result = jsonLogic.apply(rule, data);
-      return result !== undefined ? !!result : false;
-    } catch (err) {
-      console.warn("Rule evaluation error:", err);
-      return false; // Restituisce false in caso di errore nell'applicazione della regola
-    }
+  static evaluateDefinition(
+    definition: FormFlowDefinition,
+    values: Record<string, unknown>,
+    limits?: FormFlowValidationLimits,
+  ): FormControlState {
+    const types = checkedTypes(definition, limits);
+    return Object.fromEntries(definition.fields.map((field) => [field.id, evaluateField(field, values, types)]));
   }
 
-  static evaluateField = (
-    field: FieldDefinition,
-    formData: Record<string, any>,
-  ): FieldControlState => {
-    const visible = field.visibleIf
-      ? this.evaluate(RuleMapper.mapGroupToEngine(field.visibleIf), formData)
-      : true;
-    const required = field.requiredIf
-      ? this.evaluate(RuleMapper.mapGroupToEngine(field.requiredIf), formData)
-      : false;
-    const disabled = field.disabledIf
-      ? this.evaluate(RuleMapper.mapGroupToEngine(field.disabledIf), formData)
-      : false;
-    const readonly = field.readonlyIf
-      ? this.evaluate(RuleMapper.mapGroupToEngine(field.readonlyIf), formData)
-      : false;
+  static evaluateField(field: FieldDefinition, values: Record<string, unknown>): FieldControlState {
+    const types = checkedTypes({ formId: "fields", fields: [field] }, undefined, false);
+    return evaluateField(field, values, types);
+  }
 
-    return {
-      visible,
-      disabled,
-      readonly,
-      required,
-    };
-  };
-
-  static evaluateFields(
-    fields: FieldDefinition[],
-    formData: Record<string, any>,
-  ): FormControlState {
-    const evaluated: FormControlState = {};
-    fields.forEach((field) => {
-      evaluated[field.id] = this.evaluateField(field, formData);
-    });
-    return evaluated;
+  static evaluateFields(fields: FieldDefinition[], values: Record<string, unknown>): FormControlState {
+    const types = checkedTypes({ formId: "fields", fields }, undefined, false);
+    return Object.fromEntries(fields.map((field) => [field.id, evaluateField(field, values, types)]));
   }
 
   static evaluateDependentsFields(
     sourceFieldId: string,
     otherFields: FieldDefinition[],
-    formData: Record<string, any>,
+    values: Record<string, unknown>,
     dependencyGraph: DependencyGraph,
   ): FormControlState {
-    const affectedFieldIds = dependencyGraph.getDependentFields(sourceFieldId);
-
-    return this.evaluateFields(
-      otherFields.filter((field) => affectedFieldIds.has(field.id)),
-      formData,
-    );
+    return this.evaluateDependentFields([sourceFieldId], otherFields, values, dependencyGraph);
   }
 
-  static extractVarsFromRule(rule: RulesLogic): string[] {
-    const vars: string[] = [];
-
-    // Funzione ricorsiva che attraversa la regola JSON
-    const walk = (r: any) => {
-      if (typeof r !== "object" || r === null) return;
-
-      if (Array.isArray(r)) {
-        // Se è un array, esplora ogni elemento
-        r.forEach(walk);
-      } else {
-        for (const key in r) {
-          if (key === "var") {
-            // Se trova una variabile 'var', la aggiunge all'elenco
-            if (typeof r[key] === "string") {
-              vars.push(r[key]);
-            } else if (Array.isArray(r[key]) && typeof r[key][0] === "string") {
-              vars.push(r[key][0]);
-            }
-          } else {
-            // Se la chiave non è 'var', continua a esplorare il valore
-            walk(r[key]);
-          }
-        }
-      }
-    };
-
-    // Iniziamo l'esplorazione dalla regola
-    walk(rule);
-    return vars;
+  static evaluateDependentFields(
+    sourceFieldIds: Iterable<string>,
+    fields: FieldDefinition[],
+    values: Record<string, unknown>,
+    graph: DependencyGraph,
+  ): FormControlState {
+    const types = checkedTypes({ formId: "fields", fields, ruleContextFields: graph.contextFields }, graph.limits, graph.strict);
+    const affected = new Set<string>();
+    for (const source of sourceFieldIds) {
+      for (const target of graph.getDependentFields(source)) affected.add(target);
+    }
+    return Object.fromEntries(fields.filter((field) => affected.has(field.id))
+      .map((field) => [field.id, evaluateField(field, values, types)]));
   }
 }

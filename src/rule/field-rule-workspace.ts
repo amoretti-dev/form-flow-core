@@ -4,9 +4,9 @@ import {
     RuleContextFieldDefinition,
 } from "../models/field-definition";
 import { FormFlowDefinition } from "../models/form-definition";
-import { v4 as uuidv4 } from "uuid";
+import { generateId } from "../utility/id-helper";
 import { RuleHelper } from "../utility/rule-helper";
-import { Draft, castDraft, produce } from "immer";
+import { Draft, castDraft, Immer } from "immer";
 import { FieldRuleGroupDefinition } from "../models/group";
 import { FieldHelper } from "../utility/field-helper";
 
@@ -23,6 +23,8 @@ export type RulesManagerHelpersResult = {
 };
 
 export const createFieldRuleWorkspaceHelpers = () => {
+    const { produce } = new Immer({ autoFreeze: false });
+
     const getRule = (
         field?: FieldDefinition,
         ruleType?: ConditionalFieldProperty,
@@ -50,7 +52,7 @@ export const createFieldRuleWorkspaceHelpers = () => {
         ruleContextFields?: RuleContextFieldDefinition[],
         metadata?: Record<string, any>,
     ): FormFlowDefinition => ({
-        formId: formId ?? uuidv4(),
+        formId: formId ?? generateId(),
         fields,
         ruleContextFields,
         metadata,

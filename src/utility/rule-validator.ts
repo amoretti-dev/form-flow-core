@@ -1,90 +1,94 @@
-import { OperatorRegistry } from "../models/operator-registry";
-import { FieldControlType } from "../models/field-definition";
-import { RuleOperatorKey } from "../models/operators";
-import { FieldRuleDefinition } from "../models/rule";
-
-type DynamicValueRef = {
-  var: string;
-};
+import type { FieldControlType } from "../models/field-definition";
+import {
+  FORM_FLOW_OPERATORS_MAP,
+  type RuleOperatorKey,
+  type RuleOperatorMeta,
+} from "../models/operators";
+import type { FieldRuleDefinition } from "../models/rule";
+import {
+  hasOwn,
+  isDynamicValueRef,
+  isFieldPath,
+  isFiniteNumber,
+  isoDateTime,
+  isScalar,
+} from "./rule-values";
 
 export type RuleBuilderValidationResult = {
   isComplete: boolean;
   requiresValue: boolean;
 };
 
-export class RuleValidator {
-  static isDynamicValueRef(value: unknown): value is DynamicValueRef {
-    if (!value || typeof value !== "object") return false;
-    return "var" in (value as Record<string, unknown>);
+export function getOperator(operator: unknown): RuleOperatorMeta | undefined {
+  return typeof operator === "string" && hasOwn(FORM_FLOW_OPERATORS_MAP, operator)
+    ? FORM_FLOW_OPERATORS_MAP[operator as RuleOperatorKey]
+    : undefined;
+}
+
+export function acceptsFieldType(operator: RuleOperatorMeta, fieldType: FieldControlType) {
+  return operator.allowedTypes === "all" || !!operator.allowedTypes?.includes(fieldType);
+}
+
+export function acceptsRuleValue(
+  operator: RuleOperatorKey,
+  value: unknown,
+  fieldType?: FieldControlType,
+): boolean {
+  if (operator === "var") return isFieldPath(value) || isDynamicValueRef(value);
+  if (isDynamicValueRef(value)) return true;
+
+  if (operator === "in") {
+    return Array.isArray(value) && value.length > 0 && value.every((item) =>
+      fieldType === "date" ? isoDateTime(item) !== undefined : isScalar(item),
+    );
   }
+  if (operator === "lengthEquals") return isFiniteNumber(value) && Number.isInteger(value) && value >= 0;
+  if (operator === "dateAfter" || operator === "dateBefore") return isoDateTime(value) !== undefined;
+  if (operator === "startsWith" || operator === "endsWith") return typeof value === "string";
+  if (operator === "contains") return fieldType === "text" ? typeof value === "string" : isScalar(value);
+
+  switch (fieldType) {
+    case "number":
+    case "slider":
+      return isFiniteNumber(value);
+    case "date":
+      return isoDateTime(value) !== undefined;
+    case "checkbox":
+    case "switch":
+      return typeof value === "boolean";
+    case "text":
+      return typeof value === "string";
+    case "multipleSelect":
+      return Array.isArray(value) && value.every(isScalar);
+    default:
+      return isScalar(value) || (!fieldType && Array.isArray(value) && value.every(isScalar));
+  }
+}
+
+export class RuleValidator {
+  static isDynamicValueRef = isDynamicValueRef;
 
   static requiresValue(operator: RuleOperatorKey) {
-    const op = OperatorRegistry.get(operator);
-    return !!op && op.valueType !== "none";
+    const meta = getOperator(operator);
+    return !!meta && meta.valueType !== "none";
   }
 
   static stringIsNotEmpty(value: unknown): boolean {
     return typeof value === "string" && value.trim().length > 0;
   }
 
-  static numberIsValid(value: unknown): boolean {
-    return typeof value === "number" && !Number.isNaN(value);
-  }
+  static numberIsValid = isFiniteNumber;
 
-  static validate(rule: FieldRuleDefinition, fieldType: FieldControlType) {
-    if (rule.operator == "lengthEquals") {
-      fieldType = "number";
-    }
-    const op = OperatorRegistry.get(rule.operator);
-
-    if (!rule.conditionFieldId || !op) {
-      return {
-        isComplete: false,
-        requiresValue: false,
-      };
-    }
+  static validate(rule: FieldRuleDefinition, fieldType: FieldControlType): RuleBuilderValidationResult {
+    const operator = getOperator(rule.operator);
+    if (!operator) return { isComplete: false, requiresValue: false };
 
     const requiresValue = this.requiresValue(rule.operator);
-
-    if (!requiresValue) {
-      return {
-        isComplete: true,
-        requiresValue: false,
-      };
-    }
-
-    if (this.isDynamicValueRef(rule.value)) {
-      return {
-        isComplete: this.stringIsNotEmpty(rule.value.var),
-        requiresValue: true,
-      };
-    }
-
-    if (op.valueType == "list") {
-      return {
-        isComplete: Array.isArray(rule.value) && rule.value.length > 0,
-        requiresValue: true,
-      };
-    }
-
-    switch (fieldType) {
-      case "text":
-      case "date":
-      case "singleSelect":
-        return {
-          isComplete: this.stringIsNotEmpty(rule.value),
-          requiresValue: true,
-        };
-      case "number":
-        return {
-          isComplete: this.numberIsValid(rule.value),
-          requiresValue: true,
-        };
-      default:
-        return {
-          isComplete: true,
-          requiresValue: false,
-        };
-    }
+    return {
+      isComplete: isFieldPath(rule.conditionFieldId) &&
+        acceptsFieldType(operator, fieldType) &&
+        (!requiresValue || acceptsRuleValue(rule.operator, rule.value, fieldType)),
+      requiresValue,
+    };
   }
 }

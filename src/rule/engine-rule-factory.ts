@@ -1,10 +1,4 @@
-import { add_operation, RulesLogic } from "json-logic-js";
-
-const startsWith = (text: string, prefix: string) => text.startsWith(prefix);
-const endsWith = (text: string, suffix: string) => text.endsWith(suffix);
-
-add_operation("startsWith", startsWith);
-add_operation("endsWith", endsWith);
+import type { RulesLogic } from "json-logic-js";
 
 export class EngineRuleFactory {
     static group = {

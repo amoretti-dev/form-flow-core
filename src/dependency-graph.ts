@@ -1,96 +1,80 @@
-import { conditionalFieldPropertiesArray, FieldDefinition, RuleContextFieldDefinition } from './models/field-definition';
-import { FormFlowDefinition } from './models/form-definition';
-import { FieldRuleNode } from './models/group';
-import { RuleHelper } from './utility/rule-helper';
+import { conditionalFieldPropertiesArray, type FieldDefinition, type RuleContextFieldDefinition } from "./models/field-definition";
+import type { FormFlowDefinition } from "./models/form-definition";
+import type { FieldRuleNode } from "./models/group";
+import { RuleHelper } from "./utility/rule-helper";
+import { isDynamicValueRef } from "./utility/rule-values";
+import { FormFlowSchemaError, inspectDefinition, type FormFlowValidationLimits } from "./utility/schema-validator";
 
 export class DependencyGraph {
-    private dependentsMap: Map<string, Set<string>> = new Map();
+  private readonly dependentsMap = new Map<string, Set<string>>();
+  readonly strict: boolean;
+  readonly contextFields: RuleContextFieldDefinition[];
+  readonly limits?: FormFlowValidationLimits;
 
-    constructor(definition: FormFlowDefinition);
-    constructor(fields: FieldDefinition[], ruleContextFields?: RuleContextFieldDefinition[]);
-    constructor(
-        definitionOrFields: FormFlowDefinition | FieldDefinition[],
-        ruleContextFields: RuleContextFieldDefinition[] = []
-    ) {
-        const fields = Array.isArray(definitionOrFields)
-            ? definitionOrFields
-            : definitionOrFields.fields;
-        const contextFields = Array.isArray(definitionOrFields)
-            ? ruleContextFields
-            : definitionOrFields.ruleContextFields ?? [];
+  constructor(definition: FormFlowDefinition, limits?: FormFlowValidationLimits);
+  constructor(fields: FieldDefinition[], ruleContextFields?: RuleContextFieldDefinition[]);
+  constructor(
+    definitionOrFields: FormFlowDefinition | FieldDefinition[],
+    contextOrLimits?: RuleContextFieldDefinition[] | FormFlowValidationLimits,
+  ) {
+    const definition = Array.isArray(definitionOrFields)
+      ? {
+          formId: "fields",
+          fields: definitionOrFields,
+          ruleContextFields: Array.isArray(contextOrLimits) ? contextOrLimits : [],
+        }
+      : definitionOrFields;
 
-        contextFields.forEach((field) => {
-            if (!this.dependentsMap.has(field.id)) {
-                this.dependentsMap.set(field.id, new Set());
-            }
-        });
+    this.strict = !Array.isArray(definitionOrFields);
+    this.limits = contextOrLimits && !Array.isArray(contextOrLimits) ? { ...contextOrLimits } : undefined;
+    const { diagnostics } = inspectDefinition(definition, this.limits, this.strict);
+    if (diagnostics.length) throw new FormFlowSchemaError(diagnostics);
 
-        fields.forEach(field => {
-            const dependencies = new Set<string>();
+    this.contextFields = (definition.ruleContextFields ?? []).map(({ id, type, label }) => ({ id, type, label }));
 
-            // Estrazione delle dipendenze dalle regole
-            conditionalFieldPropertiesArray.forEach(ruleName => {
-                const rule = field[ruleName];
+    for (const field of definition.fields) {
+      const dependencies = new Set<string>();
+      for (const property of conditionalFieldPropertiesArray) {
+        const rule = field[property];
+        if (rule) this.extractDependencies(rule, dependencies);
+      }
+      for (const source of dependencies) {
+        const targets = this.dependentsMap.get(source) ?? new Set<string>();
+        targets.add(field.id);
+        this.dependentsMap.set(source, targets);
+      }
+    }
+  }
 
-                if (rule) {
-                    this.extractDependencies(rule, dependencies);
-                }
-            });
-
-            // Registriamo le dipendenze
-            dependencies.forEach(dep => {
-                if (!this.dependentsMap.has(dep)) {
-                    this.dependentsMap.set(dep, new Set());
-                }
-                this.dependentsMap.get(dep)!.add(field.id);
-            });
-        });
+  private extractDependencies(node: FieldRuleNode, dependencies: Set<string>) {
+    if (RuleHelper.isGroup(node)) {
+      for (const child of node.rules) this.extractDependencies(child, dependencies);
+      return;
     }
 
-    /**
-     * Estrae le dipendenze ricorsivamente da una regola, che può essere un FieldRuleDefinition o un FieldRuleGroupDefinition.
-     */
-    private extractDependencies(rule: FieldRuleNode, dependencies: Set<string>): void {
-        if ('conditionFieldId' in rule) {
-            // Se è una FieldRuleDefinition, aggiungi il conditionFieldId
-            dependencies.add(rule.conditionFieldId);
-        }
+    dependencies.add(node.conditionFieldId);
+    if (isDynamicValueRef(node.value)) dependencies.add(node.value.var);
+    if (node.operator === "var" && typeof node.value === "string") dependencies.add(node.value);
+  }
 
-        if ('rules' in rule) {
-            // Se è un FieldRuleGroupDefinition, esploriamo ricorsivamente le regole
-            const groups = RuleHelper.getGroups(rule);
-            const rules = RuleHelper.getRules(rule);
+  getSourceFieldIds(): string[] {
+    return [...this.dependentsMap.keys()];
+  }
 
-            // Esplora i gruppi
-            groups.forEach(group => {
-                this.extractDependencies(group, dependencies);
-            });
+  getDependentFields(fieldId: string): Set<string> {
+    const visited = new Set<string>();
+    const stack = this.getSourceFieldIds().filter((id) =>
+      id === fieldId || id.startsWith(`${fieldId}.`) || fieldId.startsWith(`${id}.`),
+    );
 
-            // Esplora le regole singole
-            rules.forEach(r => {
-                this.extractDependencies(r, dependencies);
-            });
-        }
+    while (stack.length) {
+      const current = stack.pop()!;
+      for (const dependent of this.dependentsMap.get(current) ?? []) {
+        if (visited.has(dependent)) continue;
+        visited.add(dependent);
+        stack.push(dependent);
+      }
     }
-
-    /**
-     * Restituisce tutti i campi che dipendono da un campo specifico.
-     */
-    getDependentFields(fieldId: string): Set<string> {
-        const visited = new Set<string>();
-        const stack = [fieldId];
-
-        while (stack.length > 0) {
-            const current = stack.pop()!;
-            const dependents = this.dependentsMap.get(current) ?? new Set();
-            for (const dep of dependents) {
-                if (!visited.has(dep)) {
-                    visited.add(dep);
-                    stack.push(dep);
-                }
-            }
-        }
-
-        return visited;
-    }
+    return visited;
+  }
 }

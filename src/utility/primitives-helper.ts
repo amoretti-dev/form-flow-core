@@ -30,11 +30,15 @@ export class FormFlowPrimitivesHelper {
   };
 
   static get() {
-    return this._defaultValues;
+    return { ...this._defaultValues, list: [...this._defaultValues.list] };
   }
 
   static init(defaultValues: Partial<PrimitiveDefaultValues>) {
-    this._defaultValues = { ...this._defaultValues, ...defaultValues };
+    this._defaultValues = {
+      ...this.get(),
+      ...defaultValues,
+      list: [...(defaultValues.list ?? this._defaultValues.list)],
+    };
   }
 
   static reset() {
@@ -45,6 +49,6 @@ export class FormFlowPrimitivesHelper {
   }
 
   static getFieldTypeDefaultValue(fieldType: FieldControlType) {
-    return this._defaultValues[this.getFieldTypePrimitive(fieldType)];
+    return this.get()[this.getFieldTypePrimitive(fieldType)];
   }
 }

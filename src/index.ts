@@ -41,12 +41,10 @@ export {
   type RuleOperatorValueType,
 } from "./models/operators";
 
-export { OperatorRegistry as FormFlowOperatorRegistry } from "./models/operator-registry";
+export { createOperatorRegistry, OperatorRegistry as FormFlowOperatorRegistry } from "./models/operator-registry";
 export { DependencyGraph as FormFlowDependencyGraph } from "./dependency-graph";
-export { EngineRuleFactory as FormFlowEngineRuleFactory } from "./rule/engine-rule-factory";
 export { createRuleBuilderHelpers } from "./rule/rule-builder";
 export { createFieldRuleWorkspaceHelpers } from "./rule/field-rule-workspace";
-export { RuleMapper as FormFlowRuleMapper } from "./utility/rule-mapper";
 export { RuleHelper as FormFlowRuleHelper } from "./utility/rule-helper";
 export { FieldHelper as FormFlowFieldHelper } from "./utility/field-helper";
 export { RuleValidator as FormFlowRuleValidator } from "./utility/rule-validator";
@@ -54,3 +52,12 @@ export { RuleValidator as FormFlowRuleValidator } from "./utility/rule-validator
 //#region Config
 export { FormFlowPrimitivesHelper as FormFlowPrimitives } from "./utility/primitives-helper";
 //#endregion
+
+export { readFieldValue as readFormFlowValue } from "./utility/rule-values";
+export {
+  FormFlowSchemaError,
+  validateFormFlowDefinition,
+  type FormFlowDiagnostic,
+  type FormFlowValidationLimits,
+  type FormFlowValidationResult,
+} from "./utility/schema-validator";

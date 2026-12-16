@@ -8,7 +8,7 @@ import {
     LogicalOperator,
 } from "../models/group";
 import { FieldRuleDefinition } from "../models/rule";
-import { Draft, produce } from "immer";
+import { Draft, Immer } from "immer";
 import { RuleHelper } from "../utility/rule-helper";
 
 export type RuleBuilderState = {
@@ -22,6 +22,8 @@ export type RuleBuilderHelpersResult = {
 };
 
 export const createRuleBuilderHelpers = () => {
+    const { produce } = new Immer({ autoFreeze: false });
+
     const createState = (params?: {
         rootGroup?: FieldRuleGroupDefinition;
         ruleType?: ConditionalFieldProperty;
